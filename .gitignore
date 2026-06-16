@@ -1,18 +1,25 @@
+# Virtual environment
 .venv/
+venv/
+env/
+
+# Python cache
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.env
-.env.*
+
+# Face datasets (optional if large)
+*.h5
+*.pickle
+*.pkl
+
+# Exclude config file
+project/config.py
+
+# OS files
 .DS_Store
+Thumbs.db
+
+# VS Code
 .vscode/
-*.sqlite3
-*.db
-.idea/
-*.log
-node_modules/
-coverage/
-build/
-dist/
-*.egg-info/
