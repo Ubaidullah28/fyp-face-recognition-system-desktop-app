@@ -2,11 +2,13 @@
 # app.py
 
 import tkinter as tk
-from tkinter import messagebox, filedialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkcalendar import DateEntry
 from PIL import Image, ImageTk
 import cv2
 from datetime import date, datetime
+
+from auth import verify_admin
 
 from face_engine import FaceEngine
 from live import LiveSystem
@@ -95,10 +97,29 @@ class App:
         )
         login_btn.grid(row=4, column=0)
 
+    def _ask_admin_password(self):
+        password = simpledialog.askstring(
+            "Admin Authentication",
+            "Enter admin password:",
+            show="*",
+            parent=self.root
+        )
+
+        if password is None:
+            return False
+
+        if not verify_admin("admin", password):
+            messagebox.showerror("Authentication Failed", "Incorrect admin password.")
+            return False
+        return True
+
 
     def login(self):
 
-        if self.user.get() == "admin" and self.passw.get() == "123":
+        username = self.user.get()
+        password = self.passw.get()
+
+        if verify_admin(username, password):
             self.build_main()
         else:
             messagebox.showerror("Error", "Wrong login credentials!")
@@ -184,6 +205,20 @@ class App:
             self.reg_emp,
             "#c0392b"
         ).grid(row=0, column=1, padx=15, pady=15)
+
+        self.create_button(
+            section2,
+            "📁 Registered Records",
+            self.open_registered_records_menu,
+            "#f39c12"
+        ).grid(row=0, column=2, padx=15, pady=15)
+
+        self.create_button(
+            section2,
+            "❓ Unknown Faces",
+            self.open_unknowns_menu,
+            "#d35400"
+        ).grid(row=1, column=1, padx=15, pady=15)
         
         # Configure grid weights
         content_frame.grid_columnconfigure(0, weight=1)
@@ -209,14 +244,18 @@ class App:
         return btn
 
     def start_live(self):
-        LiveSystem(self.face_engine)
+        if self._ask_admin_password():
+            LiveSystem(self.face_engine)
 
     def start_phone_live(self): 
         # force phone mode 
-        LiveSystem(self.face_engine, camera_index=99)
+        if self._ask_admin_password():
+            LiveSystem(self.face_engine, camera_index=99)
 
 
     def open_attendance_menu(self):
+        if not self._ask_admin_password():
+            return
         menu = tk.Toplevel(self.root)
         menu.title("Attendance Records")
         menu.geometry("520x320")
@@ -266,6 +305,133 @@ class App:
             cursor="hand2"
         ).pack(pady=10)
 
+    def open_registered_records_menu(self):
+        if not self._ask_admin_password():
+            return
+        menu = tk.Toplevel(self.root)
+        menu.title("Registered Records")
+        menu.geometry("520x320")
+        menu.resizable(True, False)
+        menu.configure(bg="white")
+        
+        header = tk.Frame(menu, bg="#27ae60", height=70)
+        header.pack(fill="x")
+        
+        tk.Label(
+            header,
+            text="📋 Registered Records",
+            font=("Segoe UI", 18, "bold"),
+            fg="white",
+            bg="#27ae60",
+            pady=18
+        ).pack()
+        
+        btn_frame = tk.Frame(menu, bg="white")
+        btn_frame.pack(expand=True, pady=30)
+
+        tk.Button(
+            btn_frame,
+            text="👁️ Unknown Faces",
+            command=self.open_unknowns_menu,
+            font=("Segoe UI", 12, "bold"),
+            bg="#d35400",
+            fg="white",
+            width=25,
+            height=2,
+            relief="flat",
+            cursor="hand2"
+        ).pack(pady=10)
+        
+        tk.Button(
+            btn_frame,
+            text="🎓 Registered Students",
+            command=lambda: self.open_registered_people_table("student"),
+            font=("Segoe UI", 12, "bold"),
+            bg="#8e44ad",
+            fg="white",
+            width=25,
+            height=2,
+            relief="flat",
+            cursor="hand2"
+        ).pack(pady=10)
+        
+        tk.Button(
+            btn_frame,
+            text="👔 Registered Employees",
+            command=lambda: self.open_registered_people_table("employee"),
+            font=("Segoe UI", 12, "bold"),
+            bg="#c0392b",
+            fg="white",
+            width=25,
+            height=2,
+            relief="flat",
+            cursor="hand2"
+        ).pack(pady=10)
+
+    def open_unknowns_menu(self):
+        if not self._ask_admin_password():
+            return
+
+        menu = tk.Toplevel(self.root)
+        menu.title("Unknown Faces")
+        menu.geometry("520x320")
+        menu.resizable(True, False)
+        menu.configure(bg="white")
+
+        header = tk.Frame(menu, bg="#d35400", height=70)
+        header.pack(fill="x")
+
+        tk.Label(
+            header,
+            text="❓ Unknown Faces",
+            font=("Segoe UI", 18, "bold"),
+            fg="white",
+            bg="#d35400",
+            pady=18
+        ).pack()
+
+        btn_frame = tk.Frame(menu, bg="white")
+        btn_frame.pack(expand=True, pady=30)
+
+        tk.Button(
+            btn_frame,
+            text="📂 Open Unknowns Folder",
+            command=lambda: self._open_unknowns_folder(menu),
+            font=("Segoe UI", 12, "bold"),
+            bg="#e67e22",
+            fg="white",
+            width=25,
+            height=2,
+            relief="flat",
+            cursor="hand2"
+        ).pack(pady=10)
+
+        tk.Label(
+            btn_frame,
+            text="Unknown faces are captured automatically during live tracking.",
+            font=("Segoe UI", 11),
+            fg="#2c3e50",
+            bg="white",
+            wraplength=420,
+            justify="center"
+        ).pack(pady=10)
+
+    def _open_unknowns_folder(self, parent):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        unknown_dir = Path(__file__).resolve().parent / "unknowns"
+        if not unknown_dir.exists():
+            messagebox.showinfo("No Unknowns", "No unknown faces have been captured yet.")
+            return
+
+        if sys.platform.startswith("win"):
+            subprocess.Popen(["explorer", str(unknown_dir)])
+        elif sys.platform.startswith("darwin"):
+            subprocess.Popen(["open", str(unknown_dir)])
+        else:
+            subprocess.Popen(["xdg-open", str(unknown_dir)])
 
     def open_attendance_table(self, person_type):
         from models import get_attendance_records
@@ -502,6 +668,93 @@ class App:
                 bg="#ecf0f1"
             ).pack(pady=8)
 
+    def open_registered_people_table(self, person_type):
+        from models import get_registered_students, get_registered_employees
+
+        title = "Registered Students" if person_type == "student" else "Registered Employees"
+        table_window = tk.Toplevel(self.root)
+        table_window.title(title)
+        table_window.geometry("1080x620")
+        table_window.configure(bg="#ecf0f1")
+
+        header = tk.Frame(table_window, bg="#34495e", height=70)
+        header.pack(fill="x")
+
+        tk.Label(
+            header,
+            text=title,
+            font=("Segoe UI", 20, "bold"),
+            fg="white",
+            bg="#34495e",
+            pady=18,
+        ).pack()
+
+        search_frame = tk.Frame(table_window, bg="#ecf0f1")
+        search_frame.pack(fill="x", padx=20, pady=(16, 6))
+
+        tk.Label(
+            search_frame,
+            text="Search by name:",
+            font=("Segoe UI", 11, "bold"),
+            bg="#ecf0f1",
+            fg="#2c3e50",
+        ).pack(side="left")
+
+        search_var = tk.StringVar()
+        search_entry = tk.Entry(
+            search_frame,
+            textvariable=search_var,
+            font=("Segoe UI", 11),
+            relief="solid",
+            bd=1,
+            width=34,
+        )
+        search_entry.pack(side="left", padx=(10, 10))
+
+        result_var = tk.StringVar(value="0 records shown")
+        result_label = tk.Label(
+            search_frame,
+            textvariable=result_var,
+            font=("Segoe UI", 10, "bold"),
+            bg="#ecf0f1",
+            fg="#16a085",
+        )
+        result_label.pack(side="left", padx=(10, 0))
+
+        table_frame = tk.Frame(table_window, bg="white", relief="raised", bd=2)
+        table_frame.pack(fill="both", expand=True, padx=20, pady=12)
+
+        columns = ("name", "code", "email")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=18)
+        tree.heading("name", text="Name")
+        tree.heading("code", text="Roll/Emp ID")
+        tree.heading("email", text="Email")
+        tree.column("name", width=320)
+        tree.column("code", width=180)
+        tree.column("email", width=360)
+        tree.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscroll=scrollbar.set)
+        scrollbar.pack(side="right", fill="y", pady=10)
+
+        def refresh_people():
+            query = search_var.get().strip()
+            if person_type == "student":
+                rows = get_registered_students(query)
+            else:
+                rows = get_registered_employees(query)
+
+            for item in tree.get_children():
+                tree.delete(item)
+
+            for row in rows:
+                tree.insert("", "end", values=row)
+
+            result_var.set(f"{len(rows)} records shown")
+
+        search_var.trace_add("write", lambda *_: refresh_people())
+        refresh_people()
 
     # ---------- REGISTER ----------
     def reg_student(self):

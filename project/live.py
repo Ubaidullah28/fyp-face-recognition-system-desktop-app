@@ -2,11 +2,16 @@
 # live.py
 
 import cv2
+import json
+import os
 import time
 import threading
 import tkinter as tk
-from tkinter import messagebox
+from datetime import datetime, timedelta
+from tkinter import messagebox, simpledialog
+from auth import verify_admin
 from PIL import Image, ImageTk
+import numpy as np
 from recognition import recognize
 from models import mark_attendance_db, get_person
 from email_utils import send_email
@@ -36,13 +41,14 @@ class LiveSystem:
         self.face_boxes = []
         self.popup_window = None
         self.email_sent_cache = set()
+        self.unknown_records = self._load_unknown_records()
 
         # Create window with improved styling
         self.window = tk.Toplevel()
         self.window.title("Live Attendance System")
         self.window.geometry("1000x750")
         self.window.configure(bg="#f0f0f0")
-        self.window.protocol("WM_DELETE_WINDOW", self.stop)
+        self.window.protocol("WM_DELETE_WINDOW", self._on_close)
 
         # Header frame
         header_frame = tk.Frame(self.window, bg="#2c3e50", height=80)
@@ -86,6 +92,11 @@ class LiveSystem:
         threading.Thread(target=self.detect_loop, daemon=True).start()
         self.window.after(30, self.update_preview)
 
+    UNKNOWN_DIR = os.path.join(os.path.dirname(__file__), "unknowns")
+    UNKNOWN_METADATA = "metadata.json"
+    UNKNOWN_DUPLICATE_THRESHOLD = 0.80
+    UNKNOWN_SAVE_DELAY_MINUTES = 5
+
     def _open_camera(self, camera_index):
 
         # ---------- 1. Try normal webcam (works for laptop + USB DroidCam) ----------
@@ -105,7 +116,8 @@ class LiveSystem:
         # CHANGE THIS IP ACCORDING TO YOUR PHONE
         droidcam_urls = [
             "http://127.0.0.1:4747/video",     # USB mode
-            "http://192.168.1.10:4747/video", # WiFi (change this)
+            "http://172.16.16.165:4747/video", #faculty wifi
+            "http://10.56.252.251:4747/video", #hotspot mode
             "http://192.168.1.2:4747/video"
         ]
 
@@ -129,6 +141,80 @@ class LiveSystem:
                 pass
 
         return None, None
+
+    @classmethod
+    def _metadata_path(cls):
+        return os.path.join(cls.UNKNOWN_DIR, cls.UNKNOWN_METADATA)
+
+    @classmethod
+    def _load_unknown_records(cls):
+        metadata_path = cls._metadata_path()
+        if not os.path.exists(metadata_path):
+            return []
+        try:
+            with open(metadata_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+
+    def _save_unknown_metadata(self):
+        self._ensure_unknown_directory()
+        metadata_path = self._metadata_path()
+        try:
+            with open(metadata_path, "w", encoding="utf-8") as f:
+                json.dump(self.unknown_records, f, indent=2)
+        except Exception:
+            pass
+
+    def _ensure_unknown_directory(self):
+        if not os.path.exists(self.UNKNOWN_DIR):
+            os.makedirs(self.UNKNOWN_DIR, exist_ok=True)
+
+    def _find_matching_unknown(self, emb):
+        for record in self.unknown_records:
+            stored_emb = np.array(record["embedding"], dtype=np.float32)
+            similarity = self.face_engine.cosine_similarity(emb, stored_emb)
+            if similarity >= self.UNKNOWN_DUPLICATE_THRESHOLD:
+                return record
+        return None
+
+    def _record_unknown_face(self, face, frame, emb):
+        now = datetime.now()
+        matched = self._find_matching_unknown(emb)
+
+        if matched is not None:
+            last_saved = datetime.fromisoformat(matched["last_saved"])
+            if now - last_saved < timedelta(minutes=self.UNKNOWN_SAVE_DELAY_MINUTES):
+                return False
+
+        x1, y1, x2, y2 = [int(v) for v in face.bbox]
+        x1, y1 = max(0, x1), max(0, y1)
+        x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
+
+        if x2 <= x1 or y2 <= y1:
+            return False
+
+        self._ensure_unknown_directory()
+        filename = f"unknown_{now.strftime('%Y%m%d_%H%M%S')}.jpg"
+        path = os.path.join(self.UNKNOWN_DIR, filename)
+        cropped = frame[y1:y2, x1:x2]
+        cv2.imwrite(path, cropped)
+
+        if matched is not None:
+            matched["last_saved"] = now.isoformat()
+            matched["files"].append(filename)
+        else:
+            record = {
+                "id": len(self.unknown_records) + 1,
+                "first_saved": now.isoformat(),
+                "last_saved": now.isoformat(),
+                "embedding": emb.tolist(),
+                "files": [filename]
+            }
+            self.unknown_records.append(record)
+
+        self._save_unknown_metadata()
+        return True
 
     def capture_loop(self):
         while self.running:
@@ -234,6 +320,8 @@ class LiveSystem:
                             # )
                 else:
                     label = "Unknown"
+                    if self._record_unknown_face(f, frame, emb):
+                        self.set_status("⚠️ Unknown face captured", "#e74c3c")
                 self.face_engine.draw_bbox_with_label(frame, f.bbox, label)
 
             if not any_label:
@@ -341,3 +429,17 @@ class LiveSystem:
             self.cap = None
         self.close_popup()
         self.window.destroy()
+
+    def _on_close(self):
+        password = simpledialog.askstring(
+            "Admin Authentication",
+            "Enter admin password to close live session:",
+            show="*",
+            parent=self.window
+        )
+        if password is None:
+            return
+        if verify_admin("admin", password):
+            self.stop()
+        else:
+            messagebox.showerror("Authentication Failed", "Incorrect admin password.")

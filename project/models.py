@@ -140,6 +140,42 @@ def get_attendance_records(person_type):
     return rows
 
 
+def get_registered_students(search_text=None):
+    conn = get_conn()
+    cur = conn.cursor()
+
+    if search_text:
+        search_pattern = f"%{search_text.lower()}%"
+        cur.execute(
+            "SELECT name, roll_no, email FROM students WHERE LOWER(name) LIKE %s ORDER BY name",
+            (search_pattern,)
+        )
+    else:
+        cur.execute("SELECT name, roll_no, email FROM students ORDER BY name")
+
+    rows = cur.fetchall()
+    conn.close()
+    return rows
+
+
+def get_registered_employees(search_text=None):
+    conn = get_conn()
+    cur = conn.cursor()
+
+    if search_text:
+        search_pattern = f"%{search_text.lower()}%"
+        cur.execute(
+            "SELECT name, emp_id, email FROM employees WHERE LOWER(name) LIKE %s ORDER BY name",
+            (search_pattern,)
+        )
+    else:
+        cur.execute("SELECT name, emp_id, email FROM employees ORDER BY name")
+
+    rows = cur.fetchall()
+    conn.close()
+    return rows
+
+
 # ---------- ATTENDANCE ----------
 def mark_attendance_db(person_type, person_id):
 
